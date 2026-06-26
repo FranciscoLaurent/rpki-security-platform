@@ -82,6 +82,24 @@ class AlertConsumer(AsyncConsumer):
                     error=str(e),
                 )
 
+            # 触发 Playbook 自动响应：匹配处置规则生成 RemediationAction
+            try:
+                from app.services.playbook_engine import trigger_playbooks
+
+                actions = await trigger_playbooks(db, alert)
+                if actions:
+                    logger.info(
+                        "Playbook 自动响应已生成处置动作",
+                        alert_id=alert.id,
+                        actions=len(actions),
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Playbook 触发失败（不影响告警落库）",
+                    alert_id=alert.id,
+                    error=str(e),
+                )
+
             logger.info(
                 "告警已处理",
                 alert_id=alert.id,

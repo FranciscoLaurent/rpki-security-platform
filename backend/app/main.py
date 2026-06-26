@@ -103,6 +103,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         # RPKI 同步任务（每 30 分钟全量同步所有活跃仓库）
         register_rpki_sync_jobs()
+
+        # SLA 超时工单扫描（每分钟扫描超时工单逐级升级，2.0 阶段1）
+        from app.services.ticket_service import scan_sla_breaches
+
+        async def _scan_sla() -> None:
+            from app.core.database import async_session_factory
+
+            async with async_session_factory() as db:
+                await scan_sla_breaches(db)
+
+        add_interval_job(
+            _scan_sla,
+            "sla-breach-scan",
+            minutes=1,
+            lock_ttl=60,
+        )
         await start_scheduler()
         # 启动后引导 TAL（若库内无 TAL 则从 5 RIR 下载）
         try:

@@ -21,6 +21,7 @@ from app.api.v1.endpoints import (
     health,
     integrations,
     maintenance_windows,
+    playbooks,
     prefixes,
     roa_changes,
     roas,
@@ -29,6 +30,7 @@ from app.api.v1.endpoints import (
     rtr,
     scrubber_authorizations,
     tenants,
+    tickets,
     users,
     validate,
 )
@@ -71,3 +73,6 @@ api_router.include_router(forensics.router, prefix="/forensics", tags=["取证�
 api_router.include_router(integrations.router, prefix="/integrations", tags=["外部集成与事件推送"])
 api_router.include_router(api_keys.router, prefix="/api-keys", tags=["API Key 管理"])
 api_router.include_router(validate.router, prefix="/validate", tags=["统一验证入口"])
+# 2.0 阶段1：告警处置闭环
+api_router.include_router(playbooks.router, prefix="/playbooks", tags=["Playbook 与 SLA"])
+api_router.include_router(tickets.router, prefix="/tickets", tags=["工单与处置"])
