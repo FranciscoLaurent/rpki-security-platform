@@ -1,25 +1,27 @@
-"""通知集成服务（Task 20）。
+"""通知集成服务。
 
 提供统一的事件通知能力，支持多种通知渠道：
-- Webhook 推送（使用 httpx 实际发送）
-- 邮件（SMTP，预留接口）
-- 短信（预留接口）
-- 企业协作工具（企业微信/钉钉/Slack/Teams，预留接口）
-- ITSM/SOC 集成（预留接口）
+- Webhook 推送（httpx）
+- 邮件（SMTP，aiosmtplib 异步发送）
+- 企业协作工具（钉钉/企业微信 markdown webhook）
+- 短信（预留，按需接阿里云/腾讯云 SMS API）
+- ITSM/SOC 集成（预留）
 
-外部通道的配置从 ``app.core.config.settings`` 读取，实际发送逻辑
-仅 Webhook 使用 httpx 实现，其余通道返回占位结果。
+外部通道配置从 NotificationChannel.config（字段加密）读取，SMTP 全局
+配置从 settings 读取。
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from email.message import EmailMessage
 from typing import Any
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.detection import Incident
 from app.models.forensics import NotificationChannel, NotificationLog
@@ -74,9 +76,10 @@ async def send_webhook(url: str, payload: dict[str, Any]) -> bool:
 
 
 async def send_email(to: list[str], subject: str, body: str) -> bool:
-    """邮件发送（SMTP，预留接口）。
+    """邮件发送（SMTP，aiosmtplib 异步）。
 
-    实际 SMTP 发送逻辑待接入邮件服务后实现，当前返回占位结果。
+    SMTP 全局配置从 settings 读取（SMTP_HOST/PORT/USER/PASSWORD/FROM/TLS）。
+    未配置 SMTP_HOST 时记录告警并返回 False（不再占位返回 True，避免误判已发送）。
 
     Args:
         to: 收件人邮箱列表
@@ -84,81 +87,130 @@ async def send_email(to: list[str], subject: str, body: str) -> bool:
         body: 邮件正文
 
     Returns:
-        占位返回 True
+        发送成功返回 True，失败或未配置返回 False
     """
-    logger.info(
-        "邮件通知（预留接口）",
-        recipients=to,
-        subject=subject,
-    )
-    # TODO: 接入 SMTP 邮件服务后实现实际发送
-    # 从 settings 读取 SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD
-    return True
+    if not settings.SMTP_HOST:
+        logger.warning("邮件发送跳过：未配置 SMTP_HOST", recipients=to, subject=subject)
+        return False
+
+    import aiosmtplib  # 延迟导入避免未装时影响其他通道
+
+    msg = EmailMessage()
+    msg["From"] = settings.SMTP_FROM or settings.SMTP_USER or "rpki-platform@localhost"
+    msg["To"] = ", ".join(to)
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    try:
+        await aiosmtplib.send(
+            msg,
+            hostname=settings.SMTP_HOST,
+            port=settings.SMTP_PORT,
+            username=settings.SMTP_USER,
+            password=settings.SMTP_PASSWORD,
+            start_tls=settings.SMTP_USE_TLS,
+        )
+        logger.info("邮件发送成功", recipients=to, subject=subject)
+        return True
+    except Exception as e:
+        logger.exception("邮件发送失败", recipients=to, subject=subject, error=str(e))
+        return False
 
 
 async def send_sms(to: list[str], message: str) -> bool:
-    """短信发送（预留接口）。
+    """短信发送（预留，按需接阿里云/腾讯云 SMS API）。
 
-    实际短信发送逻辑待接入短信服务后实现，当前返回占位结果。
+    当前未接入具体 SMS 服务商，返回 False 避免误判已发送。接入时在此
+    实现：从 settings 读 SMS 配置，调服务商 API。
 
     Args:
         to: 收信人手机号列表
         message: 短信内容
 
     Returns:
-        占位返回 True
+        当前恒为 False（未实现）
     """
-    logger.info(
-        "短信通知（预留接口）",
-        recipients=to,
-        message_length=len(message),
-    )
-    # TODO: 接入短信服务后实现实际发送
-    return True
+    logger.info("短信通知未实现（需接入 SMS 服务商）", recipients=to)
+    return False
 
 
-async def send_enterprise_im(channel: str, message: str) -> bool:
-    """企业协作工具通知（预留接口）。
+async def send_enterprise_im(
+    channel: str, message: str, webhook_url: str | None = None
+) -> bool:
+    """企业协作工具通知（钉钉/企业微信 markdown webhook）。
 
-    支持企业微信、钉钉、Slack、Teams 等企业协作工具。
-    实际发送逻辑待接入对应平台 API 后实现，当前返回占位结果。
+    通过各平台自定义机器人 webhook 发送 markdown 消息。webhook_url 从
+    NotificationChannel.config.webhook_url 读取（由调用方传入）。
 
     Args:
-        channel: 渠道类型（wechat_work/dingtalk/slack/teams）
+        channel: 渠道类型（dingtalk/wechat_work/slack/teams）
         message: 消息内容
+        webhook_url: 机器人 webhook URL（None 则返回 False）
 
     Returns:
-        占位返回 True
+        发送成功返回 True
     """
-    logger.info(
-        "企业 IM 通知（预留接口）",
-        channel=channel,
-        message_length=len(message),
-    )
-    # TODO: 接入企业微信/钉钉/Slack/Teams API 后实现实际发送
-    return True
+    if not webhook_url:
+        logger.warning("企业 IM 通知跳过：未配置 webhook_url", channel=channel)
+        return False
+
+    # 各平台消息体格式
+    title = "RPKI 安全告警"
+    if channel == "dingtalk":
+        payload: dict[str, Any] = {
+            "msgtype": "markdown",
+            "markdown": {"title": title, "text": message},
+        }
+    elif channel == "wechat_work":
+        payload = {
+            "msgtype": "markdown",
+            "markdown": {"content": message},
+        }
+    elif channel == "slack":
+        payload = {"text": f"*{title}*\n{message}"}
+    elif channel == "teams":
+        payload = {
+            "@type": "MessageCard",
+            "title": title,
+            "text": message,
+        }
+    else:
+        logger.warning("不支持的企业 IM 渠道", channel=channel)
+        return False
+
+    try:
+        async with httpx.AsyncClient(timeout=WEBHOOK_TIMEOUT) as client:
+            resp = await client.post(webhook_url, json=payload)
+            if resp.status_code < 400:
+                logger.info("企业 IM 通知成功", channel=channel)
+                return True
+            logger.warning(
+                "企业 IM 通知失败",
+                channel=channel,
+                status_code=resp.status_code,
+                response=resp.text[:500],
+            )
+            return False
+    except Exception as e:
+        logger.exception("企业 IM 通知异常", channel=channel, error=str(e))
+        return False
 
 
 async def send_to_itsm(incident: Incident, action: str) -> bool:
-    """ITSM/SOC 集成（预留接口）。
+    """ITSM/SOC 集成（预留，按需接 ServiceNow/Jira API）。
 
-    将事件同步到 ITSM/SOC 平台，触发工单或告警流程。
-    实际集成逻辑待接入 ITSM/SOC 平台 API 后实现，当前返回占位结果。
+    当前未接入具体 ITSM 平台，返回 False。接入时在此实现：调 ITSM API
+    创建/更新/关闭工单。
 
     Args:
         incident: 事件对象
         action: 动作类型（create/update/close）
 
     Returns:
-        占位返回 True
+        当前恒为 False（未实现）
     """
-    logger.info(
-        "ITSM/SOC 集成（预留接口）",
-        incident_id=incident.id,
-        action=action,
-    )
-    # TODO: 接入 ITSM/SOC 平台 API 后实现实际同步
-    return True
+    logger.info("ITSM/SOC 集成未实现（需接 ServiceNow/Jira）", incident_id=incident.id, action=action)
+    return False
 
 
 async def notify_incident(
@@ -361,7 +413,8 @@ async def _dispatch_to_channel(
         return await send_sms(recipients, content)
 
     if channel_type in ("wechat_work", "dingtalk", "slack", "teams"):
-        return await send_enterprise_im(channel_type, f"{title}\n{content}")
+        webhook_url = config.get("webhook_url") or config.get("url")
+        return await send_enterprise_im(channel_type, f"{title}\n{content}", webhook_url)
 
     if channel_type in ("itsm", "soc"):
         return await send_to_itsm(incident, "notify")

@@ -150,6 +150,14 @@ class ROAChangeRequest(Base, TimestampMixin, TenantMixin):
         JSON, nullable=True, comment="回滚信息（JSON）"
     )
 
+    # 2.0 阶段2：CA 集成字段
+    ca_connection_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, comment="CA 连接 ID（ROA 下发到的 RPKI CA）"
+    )
+    ca_resource_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, comment="CA 侧资源 ID（Krill route handle）"
+    )
+
     def __repr__(self) -> str:
         return (
             f"<ROAChangeRequest(id={self.id}, type={self.change_type}, "

@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     benign_conflicts,
     bgp,
     bgp_peers,
+    ca_connections,
     dashboard,
     detection,
     device_configs,
@@ -76,3 +77,5 @@ api_router.include_router(validate.router, prefix="/validate", tags=["统一验�
 # 2.0 阶段1：告警处置闭环
 api_router.include_router(playbooks.router, prefix="/playbooks", tags=["Playbook 与 SLA"])
 api_router.include_router(tickets.router, prefix="/tickets", tags=["工单与处置"])
+# 2.0 阶段2：ROA 下发 CA 集成
+api_router.include_router(ca_connections.router, prefix="/ca-connections", tags=["RPKI CA 连接"])

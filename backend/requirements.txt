@@ -22,3 +22,4 @@ asn1crypto>=1.5
 mrtparse>=1.2
 websockets>=12
 aiokafka>=0.10
+aiosmtplib>=3.0

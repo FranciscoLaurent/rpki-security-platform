@@ -480,6 +480,9 @@ async def execute_change_request(
         change_request.status = "executed"
         change_request.executed_at = datetime.now(UTC)
 
+        # 2.0 阶段2：本地 DB 写入成功后，向 RPKI CA 真实下发（若配置了 CA 连接）
+        await _dispatch_to_ca(db, change_request, execution_result)
+
     except Exception as e:
         execution_result.success = False
         execution_result.error = str(e)
@@ -708,6 +711,87 @@ async def _execute_revoke(db: AsyncSession, change_request: ROAChangeRequest) ->
         vrp.validation_status = "revoked"
 
     await db.flush()
+
+
+async def _dispatch_to_ca(
+    db: AsyncSession,
+    change_request: ROAChangeRequest,
+    execution_result: ROAChangeExecutionResult,
+) -> None:
+    """本地 ROA 变更成功后，向 RPKI CA 真实下发（2.0 阶段2）。
+
+    仅当变更请求指定了 ca_connection_id 时下发。下发失败不阻断本地变更
+    （状态保持 executed），但记录 ca_pending 标记与错误，由 scheduler 重试。
+    成功时回写 ca_resource_id。
+
+    Args:
+        db: 异步数据库会话
+        change_request: 变更请求
+        execution_result: 执行结果（就地更新 message/error）
+    """
+    if change_request.ca_connection_id is None:
+        return  # 未配置 CA 连接，仅本地管理
+
+    from app.services.ca_dispatcher import publish_roa, revoke_roa, update_roa
+
+    ca_conn_id = change_request.ca_connection_id
+    try:
+        if change_request.change_type == "create":
+            result = await publish_roa(
+                db,
+                ca_conn_id,
+                change_request.prefix,  # type: ignore[arg-type]
+                change_request.origin_as,  # type: ignore[arg-type]
+                change_request.max_length,
+            )
+        elif change_request.change_type == "revoke":
+            old_handle = change_request.ca_resource_id or ""
+            if not old_handle:
+                # 无 CA 侧资源 ID，跳过（可能是本地创建未下发的 ROA）
+                return
+            result = await revoke_roa(db, ca_conn_id, old_handle)
+        elif change_request.change_type == "modify":
+            old_handle = change_request.ca_resource_id or ""
+            result = await update_roa(
+                db,
+                ca_conn_id,
+                old_handle,
+                change_request.prefix,  # type: ignore[arg-type]
+                change_request.origin_as,  # type: ignore[arg-type]
+                change_request.max_length,
+            )
+        else:
+            return
+    except Exception as e:
+        logger.warning(
+            "CA 下发异常（本地变更仍成功）",
+            request_id=change_request.id,
+            error=str(e),
+        )
+        execution_result.message = f"{execution_result.message}（CA 下发失败：{e}）"
+        return
+
+    if result.success:
+        if result.ca_resource_id:
+            change_request.ca_resource_id = result.ca_resource_id
+        execution_result.message = f"{execution_result.message}（CA 下发成功）"
+        logger.info(
+            "CA 下发成功",
+            request_id=change_request.id,
+            ca_connection_id=ca_conn_id,
+            ca_resource_id=result.ca_resource_id,
+        )
+    else:
+        # CA 下发失败：本地变更仍算成功，但标记 ca_pending 待重试
+        change_request.status = "ca_pending"
+        execution_result.message = (
+            f"{execution_result.message}（CA 下发失败，待重试：{result.error}）"
+        )
+        logger.warning(
+            "CA 下发失败，状态置 ca_pending",
+            request_id=change_request.id,
+            error=result.error,
+        )
 
 
 # ──────────────────────────────────────────────
