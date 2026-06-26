@@ -1,0 +1,123 @@
+# 一键 Demo 配置（本地体验，非生产）。
+#
+# 用途：新用户 clone 后 `docker compose -f deploy/docker-compose.demo.yml up`
+# 即可拉起完整平台（基础设施 + 后端 + 前端 + 样例数据），浏览器访问
+# http://localhost:8080 用 admin/admin123 登录，30 秒看到真实平台。
+#
+# 与生产配置差异：
+# - 弱密钥 + DEBUG=true（仅 demo，禁用于生产）
+# - backend 启动前自动 alembic upgrade + 注入样例数据
+# - 前端暴露 8080 端口
+# - 不含 Kafka/ClickHouse（demo 用降级模式，核心 CRUD 与检测仍可用）
+#
+# 启动：docker compose -f deploy/docker-compose.demo.yml up --build
+# 停止：docker compose -f deploy/docker-compose.demo.yml down -v
+
+version: "3.9"
+
+services:
+  # PostgreSQL（demo 唯一必需基础设施）
+  postgres:
+    image: postgres:16-alpine
+    container_name: rpki-demo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rpki
+      POSTGRES_PASSWORD: rpki_demo_only
+      POSTGRES_DB: rpki_platform
+      TZ: Asia/Shanghai
+    ports:
+      - "5433:5432"
+    volumes:
+      - demo-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rpki -d rpki_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - rpki-demo
+
+  # Redis（限流/缓存/运行态；demo 可选，缺失时降级）
+  redis:
+    image: redis:7-alpine
+    container_name: rpki-demo-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - demo-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - rpki-demo
+
+  # 后端：启动前 migrate + seed，DEBUG=true 弱密钥（仅 demo）
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: rpki-demo-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: "RPKI 网络安全管理平台 (Demo)"
+      DEBUG: "true"
+      DATABASE_URL: postgresql+asyncpg://rpki:rpki_demo_only@postgres:5432/rpki_platform
+      REDIS_URL: redis://redis:6379/0
+      # demo 弱密钥——仅本地体验，生产必须覆盖
+      SECRET_KEY: demo-secret-key-not-for-production-use-only
+      DEFAULT_ADMIN_PASSWORD: admin123
+      DEFAULT_ADMIN_USERNAME: admin
+      DEFAULT_ADMIN_EMAIL: admin@demo.local
+      CORS_ORIGINS: "http://localhost:8080,http://localhost:5173"
+    # 启动前 migrate + seed 样例数据，再起 uvicorn
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.scripts.seed_demo_data || true &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8001:8000"
+    networks:
+      - rpki-demo
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 前端：nginx 托管，反代后端
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: rpki-demo-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    networks:
+      - rpki-demo
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  demo-postgres-data:
+    driver: local
+  demo-redis-data:
+    driver: local
+
+networks:
+  rpki-demo:
+    driver: bridge
