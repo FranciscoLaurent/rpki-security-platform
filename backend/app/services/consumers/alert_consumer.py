@@ -100,6 +100,25 @@ class AlertConsumer(AsyncConsumer):
                     error=str(e),
                 )
 
+            # 实时推送告警到前端（SSE via Redis pub/sub，2.0 阶段4）
+            try:
+                from app.services.realtime_publisher import publish_alert_event
+
+                await publish_alert_event(
+                    "alert.created",
+                    {
+                        "id": alert.id,
+                        "alert_type": alert.alert_type,
+                        "severity": alert.severity,
+                        "prefix": alert.prefix,
+                        "origin_as": alert.origin_as,
+                        "title": alert.title,
+                        "risk_score": alert.risk_score,
+                    },
+                )
+            except Exception as e:
+                logger.debug("实时推送失败（不影响告警）", error=str(e))
+
             logger.info(
                 "告警已处理",
                 alert_id=alert.id,

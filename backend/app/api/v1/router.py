@@ -32,8 +32,10 @@ from app.api.v1.endpoints import (
     rtr,
     scrubber_authorizations,
     sso,
+    streams,
     tenants,
     tickets,
+    topology,
     users,
     validate,
 )
@@ -47,6 +49,10 @@ api_router.include_router(auth.router, prefix="/auth", tags=["认证"])
 api_router.include_router(sso.router, prefix="/auth/sso", tags=["企业 SSO"])
 # 2.0 阶段3：网络设备直连采集
 api_router.include_router(devices.router, prefix="/devices", tags=["网络设备采集"])
+# 2.0 阶段4：实时推送 SSE
+api_router.include_router(streams.router, prefix="/streams", tags=["实时事件流 SSE"])
+# 2.0 阶段4：深度可视化（AS 拓扑 + GeoIP 地图）
+api_router.include_router(topology.router, prefix="/topology", tags=["拓扑与地理可视化"])
 api_router.include_router(users.router, prefix="/users", tags=["用户管理"])
 api_router.include_router(tenants.router, prefix="/tenants", tags=["租户管理"])
 api_router.include_router(audit.router, prefix="/audit-logs", tags=["审计日志"])
