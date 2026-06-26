@@ -18,6 +18,7 @@ from app.api.v1.endpoints import (
     dashboard,
     detection,
     device_configs,
+    devices,
     forensics,
     health,
     integrations,
@@ -30,6 +31,7 @@ from app.api.v1.endpoints import (
     rpki,
     rtr,
     scrubber_authorizations,
+    sso,
     tenants,
     tickets,
     users,
@@ -41,6 +43,10 @@ api_router = APIRouter()
 # 注册各业务模块路由
 api_router.include_router(health.router, prefix="/health", tags=["健康检查"])
 api_router.include_router(auth.router, prefix="/auth", tags=["认证"])
+# 2.0 阶段3：企业 SSO（OIDC/LDAP）
+api_router.include_router(sso.router, prefix="/auth/sso", tags=["企业 SSO"])
+# 2.0 阶段3：网络设备直连采集
+api_router.include_router(devices.router, prefix="/devices", tags=["网络设备采集"])
 api_router.include_router(users.router, prefix="/users", tags=["用户管理"])
 api_router.include_router(tenants.router, prefix="/tenants", tags=["租户管理"])
 api_router.include_router(audit.router, prefix="/audit-logs", tags=["审计日志"])
