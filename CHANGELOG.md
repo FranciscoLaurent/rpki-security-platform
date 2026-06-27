@@ -6,6 +6,50 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-06-27
+
+### 阶段1 — 告警处置闭环 + 自动响应 + 工单/SLA
+- Playbook 引擎（Python 函数式注册表）：规则匹配→生成 RemediationAction，高危动作默认 pending 待审批，低危直接执行
+- 4 个内置处置动作：contact_asn/contact_upstream/adjust_policy/customer_notification
+- 工单服务：SLA 时限计算（P0-P4 默认策略）、受理认领、状态流转、超时逐级升级扫描
+- 迁移 0011：playbooks/sla_policies/incident_tickets 表 + 默认 SLA 策略
+- API：/playbooks（CRUD+SLA）、/tickets（受理/状态/统计/处置执行）
+
+### 阶段2 — ROA 下发 CA 集成(Krill) + 通知真实化
+- Krill REST API 客户端：add_roa/revoke_roa/update_roa/list_routes
+- ca_dispatcher 统一入口：选 CA→解密 token→调客户端，失败降级 ca_pending
+- roa_change_service 接入 CA：本地 DB 写后真实下发 Krill
+- 迁移 0012：ca_connections 表 + roa_change_requests 加 CA 字段
+- 通知真实化：send_email(SMTP aiosmtplib)、send_enterprise_im(钉钉/企微 webhook)
+- API：/ca-connections（CRUD + test-publish）
+
+### 阶段3 — 网络设备直连采集 + 企业 SSO
+- 9 厂商设备适配器全真实化（netmiko SSH CLI）：Cisco/Juniper/Huawei/H3C/Arista/Nokia + FRR/BIRD/OpenBGPD
+- 企业 SSO：OIDC(authlib 授权码流程)、LDAP(ldap3 绑定认证)，首次登录自动建本地用户
+- API：/devices（厂商列表/连接测试/采集 routes/neighbors/interfaces）、/auth/sso（OIDC/LDAP）
+
+### 阶段4 — 实时推送(SSE) + 深度可视化
+- SSE 实时事件流（sse-starlette + Redis pub/sub 跨副本广播）：/streams/alerts|bgp|system|all
+- alert_consumer 落库后发布实时事件
+- AS 拓扑可视化（reactflow）：/topology，从告警 AS_PATH 构建关系图
+- 告警地理分布（ECharts geo + MaxMind GeoLite2）：/geo-map
+- Layout 全局告警通知（按 severity 弹窗）
+
+### 阶段5 — 可观测性栈 + 前端打磨 + 数据保留 TTL
+- Prometheus /metrics 端点 + metrics_registry（BGP/告警/检测/RPKI/RTR/Kafka/CA/API 指标）
+- 数据保留 TTL 清理（retention_service，scheduler 每天凌晨清理，dry_run 安全预览）
+- 暗色主题（Header 一键切换）+ 中英文 i18n
+- 前端 SSE 客户端（指数退避重连）+ realtime store
+
+### 新依赖
+aiosmtplib / netmiko / ncclient / authlib / ldap3 / sse-starlette（后端）；
+reactflow / react-i18next / i18next（前端）
+
+### 验证
+- 后端 211 单元测试全绿
+- 前端 typecheck + lint + build 全过
+
+
 ### 新增
 - CI 镜像推送至 GHCR（tag 用 git sha，不打 latest）+ trivy 镜像扫描
 - 生产环境启动密钥校验（`validate_production_secrets`）

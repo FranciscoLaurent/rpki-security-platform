@@ -48,6 +48,18 @@ RPKI 网络安全管理平台用于 **BGP 路由安全监测、ROA 生命周期�
 - **多租户与 RBAC**：JWT + API Key 双认证，细粒度权限码，租户数据隔离
 - **生产级运维**：APScheduler 分布式锁调度、Redis 跨副本运行态、结构化日志、Docker Compose / Kubernetes 部署
 
+### 2.0 新增（企业/运营商运维场景）
+
+- **告警处置闭环**：Playbook 自动响应引擎（高危动作审批兜底）、工单系统、SLA 时限与超时逐级升级
+- **ROA 下发 CA 集成**：对接 NLnetLabs Krill REST API，ROA 变更真实下发到 RPKI CA（双写 + 失败回滚）
+- **网络设备直连采集**：9 厂商适配器（Cisco/Juniper/Huawei/H3C/Arista/Nokia + FRR/BIRD/OpenBGPD）netmiko SSH CLI
+- **企业 SSO**：OIDC（authlib 授权码流程）+ LDAP（ldap3 绑定认证），首次登录自动建用户
+- **通知真实化**：SMTP 邮件（aiosmtplib）、钉钉/企业微信 markdown webhook
+- **实时推送**：SSE 事件流（Redis pub/sub 跨副本广播）+ 全局告警通知
+- **深度可视化**：AS 拓扑图（reactflow）、告警地理分布地图（ECharts geo + MaxMind GeoLite2）
+- **可观测性**：Prometheus /metrics + 指标埋点、数据保留 TTL 自动清理
+- **前端体验**：暗色主题、中英文 i18n、401 静默刷新、错误边界
+
 ## 架构
 
 ```mermaid
