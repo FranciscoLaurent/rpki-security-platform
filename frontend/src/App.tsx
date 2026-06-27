@@ -16,6 +16,8 @@ import Bgp from './pages/Bgp';
 import Roas from './pages/Roas';
 import Alerts from './pages/Alerts';
 import Settings from './pages/Settings';
+import Topology from './pages/Topology';
+import GeoMap from './pages/GeoMap';
 
 function App() {
   return (
@@ -48,6 +50,9 @@ function App() {
         {/* 告警事件 */}
         <Route path="alerts" element={<Alerts />} />
         <Route path="incidents/:id" element={<IncidentDetail />} />
+        {/* 2.0 阶段4：深度可视化 */}
+        <Route path="topology" element={<Topology />} />
+        <Route path="geo-map" element={<GeoMap />} />
         {/* 系统设置 */}
         <Route path="settings" element={<Settings />} />
       </Route>

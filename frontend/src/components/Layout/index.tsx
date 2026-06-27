@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { Layout as AntLayout, Menu, theme, Avatar, Dropdown, Space } from 'antd';
+import { Layout as AntLayout, Menu, theme, Avatar, Dropdown, Space, notification } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   DashboardOutlined,
@@ -17,8 +17,12 @@ import {
   PartitionOutlined,
   ClusterOutlined,
   ApiOutlined,
+  MoonOutlined,
+  SunOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/stores/auth';
+import { useRealtimeStore } from '@/stores/realtime';
+import { useThemeStore } from '@/stores/theme';
 
 const { Header, Sider, Content } = AntLayout;
 
@@ -42,6 +46,9 @@ const menuItems: MenuProps['items'] = [
   { key: '/bgp', icon: <GlobalOutlined />, label: 'BGP 监测' },
   { key: '/roa', icon: <FileTextOutlined />, label: 'ROA 管理' },
   { key: '/alerts', icon: <AlertOutlined />, label: '告警事件' },
+  // 2.0 阶段4：深度可视化
+  { key: '/topology', icon: <PartitionOutlined />, label: 'AS 拓扑' },
+  { key: '/geo-map', icon: <GlobalOutlined />, label: '地理分布' },
   { key: '/settings', icon: <SettingOutlined />, label: '系统设置' },
 ];
 
@@ -72,6 +79,37 @@ function Layout() {
   // 真实用户名与登出方法
   const username = useAuthStore((s) => s.username);
   const clearAuth = useAuthStore((s) => s.clearAuth);
+  // 实时告警：连接 SSE 并在新告警到达时弹通知
+  const realtimeAlerts = useRealtimeStore((s) => s.alerts);
+  const connectRealtime = useRealtimeStore((s) => s.connect);
+  const disconnectRealtime = useRealtimeStore((s) => s.disconnectStream);
+  // 主题与语言切换（2.0 阶段5）
+  const themeMode = useThemeStore((s) => s.mode);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const locale = useThemeStore((s) => s.locale);
+  const setLocale = useThemeStore((s) => s.setLocale);
+
+  useEffect(() => {
+    connectRealtime('alerts');
+    return () => disconnectRealtime();
+  }, [connectRealtime, disconnectRealtime]);
+
+  // 监听最新一条告警弹通知（取数组首条，避免重复弹历史）
+  useEffect(() => {
+    if (realtimeAlerts.length === 0) return;
+    const latest = realtimeAlerts[0];
+    const data = latest.data ?? {};
+    const severity = String(data.severity ?? 'P3');
+    const alertType = String(data.alert_type ?? 'alert');
+    const title = String(data.title ?? alertType);
+    const isHigh = severity === 'P0' || severity === 'P1';
+    notification[isHigh ? 'error' : 'warning']({
+      message: `[${severity}] ${alertType}`,
+      description: title,
+      placement: 'topRight',
+      duration: isHigh ? 0 : 4.5,
+    });
+  }, [realtimeAlerts]);
 
   /** 处理菜单点击导航 */
   const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
@@ -134,12 +172,25 @@ function Layout() {
             {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
           </div>
           {/* 用户信息（真实用户名） */}
-          <Dropdown menu={{ items: userMenuItems, onClick: handleUserMenuClick }} placement="bottomRight">
-            <Space style={{ cursor: 'pointer' }}>
-              <Avatar icon={<UserOutlined />} />
-              <span>{username || '未登录'}</span>
-            </Space>
-          </Dropdown>
+          <Space style={{ cursor: 'pointer', alignItems: 'center' }} size="middle">
+            {/* 主题切换 */}
+            <span onClick={toggleTheme} style={{ fontSize: 16 }}>
+              {themeMode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+            </span>
+            {/* 语言切换 */}
+            <span
+              onClick={() => setLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')}
+              style={{ fontSize: 13 }}
+            >
+              {locale === 'zh-CN' ? 'EN' : '中'}
+            </span>
+            <Dropdown menu={{ items: userMenuItems, onClick: handleUserMenuClick }} placement="bottomRight">
+              <Space style={{ cursor: 'pointer' }}>
+                <Avatar icon={<UserOutlined />} />
+                <span>{username || '未登录'}</span>
+              </Space>
+            </Dropdown>
+          </Space>
         </Header>
         <Content
           style={{
