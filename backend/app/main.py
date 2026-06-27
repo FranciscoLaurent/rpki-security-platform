@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from app.api.v1.router import api_router
 from app.core.clickhouse import close_clickhouse, init_clickhouse
@@ -119,6 +120,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             minutes=1,
             lock_ttl=60,
         )
+        # 数据保留 TTL 清理（每天凌晨 3:00 UTC，2.0 阶段5）
+        from app.core.scheduler import add_cron_job
+        from app.services.retention_service import scheduled_retention_cleanup
+
+        add_cron_job(
+            scheduled_retention_cleanup,
+            "retention-cleanup",
+            hour=3,
+            minute=0,
+            lock_ttl=3600,
+        )
         await start_scheduler()
         # 启动后引导 TAL（若库内无 TAL 则从 5 RIR 下载）
         try:
@@ -223,6 +235,17 @@ def create_app() -> FastAPI:
     async def health_check() -> dict[str, str]:
         """健康检查端点。"""
         return {"status": "ok"}
+
+    # Prometheus 指标端点（2.0 阶段5，不走认证，由 IP 白名单/网络策略保护）
+    @app.get("/metrics", tags=["监控"])
+    async def prometheus_metrics() -> Response:
+        """Prometheus 指标抓取端点。"""
+        from app.core.metrics_registry import generate_latest
+
+        data = generate_latest()
+        return Response(
+            content=data, media_type="text/plain; version=0.0.4; charset=utf-8"
+        )
 
     return app
 

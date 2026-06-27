@@ -153,6 +153,15 @@ class BGPPipeline:
                     self._kafka_service.send_event(
                         Topics.BGP_EVENTS, key=key, value=record
                     )
+                    # 记录 Prometheus 指标（2.0 阶段5）
+                    try:
+                        from app.core.metrics_registry import bgp_events_total
+
+                        bgp_events_total.labels(
+                            source=record.get("source", "unknown")
+                        ).inc()
+                    except Exception:
+                        pass
                 except Exception as e:
                     logger.debug("Kafka 发布失败", error=str(e))
 

@@ -127,5 +127,15 @@ class AlertConsumer(AsyncConsumer):
                 severity=alert.severity,
             )
 
+            # 记录 Prometheus 指标（2.0 阶段5）
+            try:
+                from app.core.metrics_registry import alerts_total
+
+                alerts_total.labels(
+                    alert_type=alert.alert_type, severity=alert.severity
+                ).inc()
+            except Exception:
+                pass
+
 
 __all__ = ["AlertConsumer"]
