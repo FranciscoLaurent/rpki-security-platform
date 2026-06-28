@@ -56,6 +56,8 @@ def init_kafka_producer() -> None:
     """初始化全局 Kafka 生产者。
 
     在应用启动时调用，连接失败会记录日志并抛出异常。
+    ``api_version_auto_timeout_ms`` 限制 metadata 探测时长，避免 KafkaProducer
+    构造函数在不可达地址上长时间阻塞（默认 60s 会拖垮启动与线程池）。
     """
     global _producer
     try:
@@ -66,6 +68,10 @@ def init_kafka_producer() -> None:
             acks="all",
             retries=3,
             linger_ms=10,
+            # 跳过 metadata 探测的长时间阻塞：指定 api_version 避免构造函数
+            # 在不可达 broker 上同步重试 60s 拖垮启动与线程池
+            api_version=(3, 5, 0),
+            request_timeout_ms=5000,
         )
         logger.info(
             "Kafka 生产者初始化成功",

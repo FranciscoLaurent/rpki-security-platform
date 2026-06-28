@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_permissions
 from app.core.database import get_db
+from app.core.logging import get_logger
 from app.models.user import User
 from app.schemas.rpki import (
     BatchValidationRequest,
@@ -35,6 +36,8 @@ from app.schemas.rpki import (
     VRPResponse,
 )
 from app.services import rpki_health_service, rpki_sync_service, vrp_service
+
+logger = get_logger("app.api.rpki")
 
 router = APIRouter()
 
@@ -150,14 +153,25 @@ async def sync_tal(
             detail=f"TAL {tal_id} 下无关联仓库",
         )
 
-    # 同步第一个仓库（占位：实际可并行同步多个）
-    repo = repositories[0]
-    synced_repo = await rpki_sync_service.sync_repository(db, repo.id)
+    # 同步在后台 task 执行，立即返回"已触发"
+    import asyncio
 
+    from app.core.database import async_session_factory
+
+    repo_id = repositories[0].id
+
+    async def _background_sync_tal() -> None:
+        async with async_session_factory() as sync_db:
+            try:
+                await rpki_sync_service.sync_repository(sync_db, repo_id)
+            except Exception as e:
+                logger.warning("后台 TAL 同步异常", tal_id=tal_id, error=str(e))
+
+    asyncio.create_task(_background_sync_tal())
     return SyncTriggerResponse(
-        message=f"TAL {tal_id} 同步完成",
+        message=f"TAL {tal_id} 同步已触发，请在同步状态页查看进度",
         tal_id=tal_id,
-        status=synced_repo.sync_status,
+        status="triggered",
     )
 
 
@@ -171,15 +185,27 @@ async def sync_all_repositories(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions(RPKI_WRITE)),
 ) -> SyncTriggerResponse:
-    """同步所有活跃仓库。
+    """触发所有活跃仓库的异步同步。
 
+    同步在后台 task 执行，立即返回"已触发"。同步状态可通过 /sync-status 查询。
     需要 ``rpki:write`` 权限。
     """
-    result = await rpki_sync_service.sync_all_repositories(db)
+    import asyncio
+
+    from app.core.database import async_session_factory
+
+    async def _background_sync() -> None:
+        async with async_session_factory() as sync_db:
+            try:
+                await rpki_sync_service.sync_all_repositories(sync_db)
+            except Exception as e:
+                logger.warning("后台 RPKI 同步异常", error=str(e))
+
+    asyncio.create_task(_background_sync())
     return SyncTriggerResponse(
-        message=(f"同步完成：成功 {result['success']}，失败 {result['failed']}"),
+        message="同步已触发，请在同步状态页查看进度",
         tal_id=None,
-        status="success" if result["failed"] == 0 else "partial",
+        status="triggered",
     )
 
 

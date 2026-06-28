@@ -105,6 +105,18 @@ class Settings(BaseSettings):
     SMTP_FROM: str | None = None
     SMTP_USE_TLS: bool = True
 
+    # BGP pipeline 开关（demo/降级模式可关闭，避免 RIS Live 消息处理拖垮事件循环）
+    BGP_PIPELINE_ENABLED: bool = True
+
+    # Kafka 生产者开关（demo/降级模式可关闭，避免后台 Sender 线程重试拖垮）
+    KAFKA_ENABLED: bool = True
+
+    # RPKI 同步开关（demo/降级模式可关闭，避免后台 bootstrap_tals 联网拖垮 SQLite）
+    RPKI_SYNC_ENABLED: bool = True
+
+    # 调度器开关（SQLite demo 模式可关闭，避免后台 job 与请求竞争写锁）
+    SCHEDULER_ENABLED: bool = True
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, v: object) -> list[str]:

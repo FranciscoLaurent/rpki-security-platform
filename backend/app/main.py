@@ -63,10 +63,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Redis 初始化失败，应用将以降级模式继续启动")
 
     # 初始化 Kafka 生产者（同步操作放入线程池避免阻塞事件循环）
-    try:
-        await asyncio.to_thread(init_kafka_producer)
-    except Exception:
-        logger.warning("Kafka 生产者初始化失败，应用将以降级模式继续启动")
+    # demo/降级模式可跳过（KAFKA_ENABLED=false），避免后台 Sender 线程重试拖垮
+    if settings.KAFKA_ENABLED:
+        try:
+            await asyncio.to_thread(init_kafka_producer)
+        except Exception:
+            logger.warning("Kafka 生产者初始化失败，应用将以降级模式继续启动")
+    else:
+        logger.info("Kafka 生产者未启用（KAFKA_ENABLED=false）")
 
     # 初始化 ClickHouse（同步操作放入线程池）
     try:
@@ -82,7 +86,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # 初始化任务调度器（注册周期/长驻任务，各业务模块在自身初始化时调用
     # add_interval_job / add_long_running_job；此处仅启动调度循环）
-    try:
+    # SQLite demo 模式可关闭调度器，避免后台 job 与请求竞争写锁
+    if not settings.SCHEDULER_ENABLED:
+        logger.info("调度器未启用（SCHEDULER_ENABLED=false）")
+    else:
+      try:
         init_scheduler()
         # 注册僵尸运行态清理任务（每分钟清理心跳过期的 BGP 采集/RTR 引擎注册项）
         from app.core.runtime_state import bgp_tasks_registry, rtr_engines_registry
@@ -132,24 +140,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             lock_ttl=3600,
         )
         await start_scheduler()
-        # 启动后引导 TAL（若库内无 TAL 则从 5 RIR 下载）
-        try:
-            await bootstrap_tals()
-        except Exception as e:
-            logger.warning("TAL 引导失败（不阻塞启动）", error=str(e))
-    except Exception as e:
+
+        # TAL 引导与 BGP pipeline 放后台 task，不阻塞 lifespan（联网操作慢）
+        # demo 模式可关闭（RPKI_SYNC_ENABLED/BGP_PIPELINE_ENABLED=false）
+        async def _background_init() -> None:
+            if settings.RPKI_SYNC_ENABLED:
+                try:
+                    await bootstrap_tals()
+                except Exception as e:
+                    logger.warning("TAL 引导失败（不阻塞启动）", error=str(e))
+            else:
+                logger.info("RPKI 同步未启用（RPKI_SYNC_ENABLED=false）")
+            if settings.BGP_PIPELINE_ENABLED:
+                try:
+                    from app.services.bgp_pipeline import init_pipeline
+
+                    pipeline = init_pipeline()
+                    await pipeline.start()
+                    await pipeline.start_ris_collector()
+                except Exception as e:
+                    logger.warning("BGP pipeline 启动失败（不阻塞应用）", error=str(e))
+            else:
+                logger.info("BGP pipeline 未启用（BGP_PIPELINE_ENABLED=false）")
+
+        asyncio.create_task(_background_init())
+      except Exception as e:
         logger.warning("调度器启动失败，周期任务将不可用", error=str(e))
-
-    # 启动 BGP 数据流水线（RIS Live 长驻采集 + 批量落盘 + Kafka 发布）
-    try:
-        from app.services.bgp_pipeline import get_pipeline, init_pipeline
-
-        pipeline = init_pipeline()
-        await pipeline.start()
-        # 启动 RIS Live 采集器（多副本下仅抢到锁的副本实际启动）
-        await pipeline.start_ris_collector()
-    except Exception as e:
-        logger.warning("BGP pipeline 启动失败（不阻塞应用）", error=str(e))
 
     # 优雅停机信号处理：记录日志便于排查关闭时序。uvicorn 自身会监听
     # SIGTERM/SIGINT 并触发 lifespan 退出，yield 后的清理代码随即执行。

@@ -69,6 +69,9 @@ logs/
 # Database
 *.sqlite3
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
 pgdata/
 redis-data/
 clickhouse-data/

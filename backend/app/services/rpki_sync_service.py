@@ -244,9 +244,13 @@ async def _sync_rrdp_repository(db: AsyncSession, repository: RPKIRepository) ->
         # 全量模式：先清空该仓库旧对象
         await _clear_repository_objects(db, repository.id)
 
-    # 写入对象
-    for obj in result.objects:
+    # 写入对象（分批 commit，每 500 条提交一次，避免长事务持锁阻塞其他请求）
+    batch_size = 500
+    for i, obj in enumerate(result.objects):
         await _upsert_object(db, repository.id, obj)
+        if (i + 1) % batch_size == 0:
+            await db.commit()
+            logger.debug("RRDP 批量提交", repository_id=repository.id, committed=i + 1)
 
     # 处理 delta 模式的 withdraw
     for uri in result.withdrawn_uris:

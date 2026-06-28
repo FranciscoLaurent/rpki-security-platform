@@ -407,6 +407,36 @@ def _bytes_to_prefix(value_bytes: bytes, unused_bits: int, family: int) -> str:
     return f"{addr}/{prefix_len}"
 
 
+class _FileAndHash(core.Sequence):
+    """FileAndHash（RFC 6486）。"""
+
+    _fields = [
+        ("file", core.UTF8String),
+        ("hash", core.Any),  # HashAlgorithm SEQUENCE，宽松解析
+    ]
+
+
+class _ManifestFileList(core.SequenceOf):
+    """Manifest fileList。"""
+
+    _fields_spec = _FileAndHash
+
+
+class _Manifest(core.Sequence):
+    """Manifest（RFC 6486）。
+
+    version 为 [0] IMPLICIT INTEGER DEFAULT 0（通常省略）。
+    """
+
+    _fields = [
+        ("version", core.Integer, {"implicit": 0, "default": 0}),
+        ("manifestNumber", core.Integer),
+        ("thisUpdate", core.Any),  # Time（UTCTime 或 GeneralizedTime）
+        ("nextUpdate", core.Any),
+        ("fileList", _ManifestFileList),
+    ]
+
+
 def extract_manifest_content(e_content: bytes) -> ManifestContent:
     """解析 Manifest 内容（RFC 6486）。
 
@@ -421,28 +451,25 @@ def extract_manifest_content(e_content: bytes) -> ManifestContent:
         }
     """
     try:
-        manifest = core.Sequence.load(e_content)
+        manifest = _Manifest.load(e_content)
     except Exception as e:
         raise ValueError(f"Manifest 内容解析失败: {e}") from e
 
-    elements = list(manifest)
-    idx = 0
-    # 跳过 [0] version
-    if elements and elements[0].tag == 0:
-        idx = 1
-    manifest_number = int(elements[idx].native)
-    idx += 1
-    this_update = _asn1_time_to_datetime(elements[idx])
-    idx += 1
-    next_update = _asn1_time_to_datetime(elements[idx])
-    idx += 1
-    file_list_seq = elements[idx]
+    manifest_number = int(manifest["manifestNumber"].native)
+    this_update = _asn1_time_to_datetime(manifest["thisUpdate"])
+    next_update = _asn1_time_to_datetime(manifest["nextUpdate"])
 
     files: list[tuple[str, str, str]] = []
-    for entry in file_list_seq:
+    for entry in manifest["fileList"]:
         name = entry["file"].native
-        hash_alg = entry["hash"]["algorithm"].native
-        hash_value = entry["hash"]["hash_value"].native.hex()
+        # hash 是 AlgorithmIdentifier，含 algorithm OID + hash_value
+        try:
+            hash_obj = entry["hash"]
+            hash_alg = hash_obj["algorithm"].native if "algorithm" in hash_obj else "unknown"
+            hash_value = hash_obj["hash_value"].native.hex() if "hash_value" in hash_obj else ""
+        except Exception:
+            hash_alg = "unknown"
+            hash_value = ""
         files.append((name, hash_alg, hash_value))
 
     return ManifestContent(
